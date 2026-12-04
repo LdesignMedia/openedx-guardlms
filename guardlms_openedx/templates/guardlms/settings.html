@@ -14,6 +14,7 @@
 <form method="post" action="{% url 'guardlms:disconnect' %}">{% csrf_token %}<button>{% trans "Disconnect" %}</button></form>
 <a href="{{ dashboard }}" rel="noopener noreferrer">{% trans "Open in GuardLMS" %}</a>{% endif %}
 </section><section><h2>Monitoring</h2><p>{% trans "Browser errors are enabled after connecting. Server diagnostics and page analytics are optional. Analytics also requires an eligible GuardLMS plan." %}</p>
+{% if connection.sdk_refresh_failed %}<p role="status">{% trans "SDK configuration refresh failed. GuardLMS will retry automatically." %}</p>{% endif %}
 <form method="post" action="{% url 'guardlms:preferences' %}">{% csrf_token %}
 <label><input type="checkbox" name="browser_errors" {% if connection.browser_errors %}checked{% endif %}> {% trans "Report browser errors" %}</label>
 <label><input type="checkbox" name="server_errors" {% if connection.server_errors %}checked{% endif %}> {% trans "Report redacted Python and SQL errors" %}</label>

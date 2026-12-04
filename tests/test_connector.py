@@ -12,14 +12,14 @@ from django.utils import timezone
 from guardlms_openedx.models import Connection
 from guardlms_openedx.state import decrypt, encrypt
 from guardlms_openedx.transport import DeliveryError, https_origin
-from guardlms_openedx.tasks import push
+from guardlms_openedx.tasks import push, refresh_sdk_due
 
 pytestmark = pytest.mark.django_db
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def isolate_callback_sdk_refresh():
-    with patch('guardlms_openedx.views.refresh_sdk') as refresh:
+    with patch('guardlms_openedx.tasks.refresh_sdk') as refresh:
         yield refresh
 
 
@@ -73,7 +73,7 @@ def begin(admin):
     return parse_qs(urlsplit(response.url).query)['state'][0]
 
 
-def test_connect_callback_and_replay(admin):
+def test_connect_callback_and_replay(admin, isolate_callback_sdk_refresh):
     state = begin(admin)
     data = {'token': 'private', 'siteurl': 'https://openedx.example.test', 'pushpath': '/api/externalpush/openedx', 'website_id': 42}
     with patch('guardlms_openedx.views.send', return_value={'data': data}), patch('guardlms_openedx.tasks.push', return_value=True):
@@ -118,7 +118,7 @@ def test_reporting_schedule_backoff_and_recovery(connected):
         assert not push(force=True)
         assert Connection.current().first_refused == refused
         assert Connection.current().next_attempt > timezone.now() + timedelta(seconds=100)
-    with patch('guardlms_openedx.inventory.collect', return_value={}), patch('guardlms_openedx.tasks.send', side_effect=[{'data': {'components_upserted': 7}}, {'data': {'key': None, 'enabled': True}}]):
+    with patch('guardlms_openedx.inventory.collect', return_value={}), patch('guardlms_openedx.tasks.send', return_value={'data': {'components_upserted': 7}}):
         assert push(force=True)
     state = Connection.current()
     assert state.first_refused is None
@@ -200,16 +200,16 @@ def test_lost_browser_key_is_rotated_on_refresh(connected):
     data['sdk'] = None
     connected.credentials = encrypt(data)
     connected.save()
-    with patch('guardlms_openedx.inventory.collect', return_value={}), patch('guardlms_openedx.tasks.send', side_effect=[{'data': {'components_upserted': 1}}, {'data': {'key': 'fresh-browser-key'}}]) as send:
-        assert push(force=True)
-        assert send.call_args_list[1].args[1]['action'] == 'rotate'
+    with patch('guardlms_openedx.tasks.send', return_value={'data': {'key': 'fresh-browser-key'}}) as send:
+        refresh_sdk_due()
+        assert send.call_args.args[1]['action'] == 'rotate'
     assert decrypt(Connection.current().credentials)['sdk']['key'] == 'fresh-browser-key'
 
 
 def test_changed_browser_key_prefix_is_recovered(connected):
-    with patch('guardlms_openedx.inventory.collect', return_value={}), patch('guardlms_openedx.tasks.send', side_effect=[{'data': {'components_upserted': 1}}, {'data': {'key': None, 'key_prefix': 'different'}}, {'data': {'key': 'recovered-browser-key'}}]) as send:
-        assert push(force=True)
-        assert send.call_args_list[2].args[1]['action'] == 'rotate'
+    with patch('guardlms_openedx.tasks.send', side_effect=[{'data': {'key': None, 'key_prefix': 'different'}}, {'data': {'key': 'recovered-browser-key'}}]) as send:
+        refresh_sdk_due()
+        assert send.call_args_list[1].args[1]['action'] == 'rotate'
     assert decrypt(Connection.current().credentials)['sdk']['key'] == 'recovered-browser-key'
 
 
@@ -222,7 +222,7 @@ def test_corrupt_credentials_show_recovery_and_do_not_expose_errors(admin, conne
     assert Connection.current().last_error
 
 
-def test_failed_first_report_keeps_successful_connection(admin):
+def test_failed_first_report_keeps_successful_connection(admin, isolate_callback_sdk_refresh):
     state = begin(admin)
     data = {'token': 'private', 'siteurl': 'https://openedx.example.test', 'pushpath': '/api/externalpush/openedx', 'website_id': 42}
     with patch('guardlms_openedx.views.send', return_value={'data': data}), patch('guardlms_openedx.tasks.push', return_value=False):
@@ -237,6 +237,49 @@ def test_callback_registers_browser_origins_even_if_inventory_fails(admin, isola
     with patch('guardlms_openedx.views.send', return_value={'data': data}), patch('guardlms_openedx.tasks.push', return_value=False):
         assert admin.get('/guardlms/callback', {'state': state, 'code': 'x' * 64}).status_code == 302
     isolate_callback_sdk_refresh.assert_called_once_with(data)
+
+
+def test_sdk_refresh_retries_while_inventory_is_not_due(admin, connected):
+    with patch('guardlms_openedx.inventory.collect', return_value={}), patch(
+        'guardlms_openedx.tasks.send', return_value={'data': {'stale': False, 'components_upserted': 1}}
+    ):
+        assert push()
+    accepted = Connection.current()
+
+    with patch('guardlms_openedx.tasks.send', side_effect=DeliveryError(503)) as send:
+        refresh_sdk_due()
+        refresh_sdk_due()
+        assert send.call_count == 1
+    failed = Connection.current()
+    assert failed.sdk_refresh_failed
+    assert timezone.now() < failed.sdk_next_attempt < timezone.now() + timedelta(minutes=6)
+    assert failed.credentials == accepted.credentials
+    assert b'SDK configuration refresh failed' in admin.get('/guardlms/').content
+
+    Connection.objects.filter(pk=1).update(sdk_next_attempt=timezone.now() - timedelta(seconds=1))
+    with patch('guardlms_openedx.tasks.send', return_value={'data': {'key': 'new-browser-key'}}) as send:
+        refresh_sdk_due()
+        refresh_sdk_due()
+        assert send.call_count == 1
+        assert send.call_args.args[0] == '/api/integrations/sdk-key'
+    recovered = Connection.current()
+    assert recovered.last_success == accepted.last_success
+    assert recovered.next_attempt == accepted.next_attempt
+    assert recovered.component_count == accepted.component_count
+    assert not recovered.sdk_refresh_failed
+    assert recovered.sdk_next_attempt > timezone.now() + timedelta(hours=23)
+    assert decrypt(recovered.credentials)['sdk']['key'] == 'new-browser-key'
+
+
+def test_sdk_refresh_does_not_run_on_cloned_or_disconnected_sites(admin, connected):
+    with patch('guardlms_openedx.tasks.send') as send:
+        with override_settings(GUARDLMS_SITE_URL='https://clone.example.test'):
+            refresh_sdk_due(force=True)
+        admin.post('/guardlms/disconnect')
+        refresh_sdk_due(force=True)
+        send.assert_not_called()
+    assert not Connection.current().sdk_refresh_failed
+    assert Connection.current().sdk_next_attempt is None
 
 
 def test_native_monitoring_controls_have_dutch_translations(admin):

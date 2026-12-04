@@ -17,7 +17,7 @@ from django.utils.translation import gettext as _
 from django.views.decorators.http import require_GET, require_POST
 from .models import Connection
 from .state import decrypt, encrypt
-from .tasks import refresh_sdk
+from .tasks import refresh_sdk_due, refresh_sdk_state
 from .transport import DeliveryError, https_origin, send, site_url
 
 
@@ -96,15 +96,12 @@ def callback(request):
             if data.get("siteurl", "").rstrip("/") != site_url() or data.get("pushpath") != "/api/externalpush/openedx" or not data.get("token"):
                 raise DeliveryError()
             # An inventory outage must not prevent Studio/MFE monitoring from starting.
-            try:
-                refresh_sdk(data)
-            except (DeliveryError, KeyError):
-                pass
             connection.credentials = encrypt(data)
             connection.site_url = site_url()
             connection.first_refused = None
             connection.last_error = ""
             connection.next_attempt = timezone.now()
+            refresh_sdk_state(connection)
             connection.save()
         from .tasks import push
         accepted = push(force=True)
@@ -118,7 +115,10 @@ def callback(request):
 @require_POST
 def disconnect(request):
     Connection.current()
-    Connection.objects.filter(pk=1).update(credentials="", site_url="", generation=uuid.uuid4(), next_attempt=None, first_refused=None, last_error="")
+    Connection.objects.filter(pk=1).update(
+        credentials="", site_url="", generation=uuid.uuid4(), next_attempt=None,
+        first_refused=None, last_error="", sdk_next_attempt=None, sdk_refresh_failed=False,
+    )
     request.session.pop("guardlms_connect", None)
     messages.success(request, _("Disconnected. Reporting has stopped. The website remains in GuardLMS."))
     return redirect("guardlms:index")
@@ -128,7 +128,9 @@ def disconnect(request):
 @require_POST
 def push_now(request):
     from .tasks import push
-    messages.info(request, _("Inventory accepted.") if push(force=True) else _("Inventory was not accepted. Check connection health."))
+    accepted = push(force=True)
+    refresh_sdk_due(force=True)
+    messages.info(request, _("Inventory accepted.") if accepted else _("Inventory was not accepted. Check connection health."))
     return redirect("guardlms:index")
 
 
