@@ -99,3 +99,6 @@ msgstr "De inventaris is niet ontvangen. Controleer de koppelstatus."
 
 msgid "Stored credentials cannot be decrypted. Restore the deployment encryption key or reconnect."
 msgstr "Opgeslagen inloggegevens kunnen niet worden ontsleuteld. Herstel de encryptiesleutel van de installatie of koppel opnieuw."
+
+msgid "SDK configuration refresh failed. GuardLMS will retry automatically."
+msgstr "De SDK-configuratie kon niet worden vernieuwd. GuardLMS probeert het automatisch opnieuw."

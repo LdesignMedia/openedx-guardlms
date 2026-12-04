@@ -13,6 +13,8 @@ class Connection(models.Model):
     analytics = models.BooleanField(default=False)
     last_success = models.DateTimeField(null=True)
     next_attempt = models.DateTimeField(null=True)
+    sdk_next_attempt = models.DateTimeField(null=True)
+    sdk_refresh_failed = models.BooleanField(default=False)
     first_refused = models.DateTimeField(null=True)
     last_error = models.CharField(max_length=255, blank=True)
     failures = models.PositiveIntegerField(default=0)

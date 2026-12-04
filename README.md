@@ -74,7 +74,10 @@ before rebuilding Open edX. Regenerate the manifest after every MFE upgrade;
 missing or oversized inventories fail reporting instead of erasing previous data.
 The manifest directory is mounted into LMS, Studio, jobs and workers; it contains
 software metadata, not credentials. The `guardlms-scheduler` service has its own
-Celery Beat schedule and queues reports to the native LMS worker. Keep both running.
+Celery Beat schedule and queues inventory and SDK refreshes to the native LMS worker. Keep both running.
+The SDK configuration refreshes daily and retries after five minutes on failure,
+independently of inventory delivery. The settings page shows a warning while a
+refresh is pending after a failure. Apply the connector's Django migrations when upgrading.
 For Kubernetes, provide the equivalent shared manifest mount and run
 `python -m guardlms_openedx.scheduler` in a single scheduler workload; Kubernetes
 installation has not been runtime-tested in this release.
