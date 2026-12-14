@@ -108,6 +108,26 @@ def test_expired_state_and_wrong_state_refused(admin):
     assert admin.get('/guardlms/callback', {'state': state, 'code': 'x' * 64}).status_code == 403
 
 
+@pytest.mark.parametrize('receipt', [
+    {}, {'data': None}, {'data': []},
+    {'data': {'components_upserted': 1}},
+    {'data': {'stale': False, 'components_upserted': -1}},
+    {'data': {'stale': False, 'components_upserted': True}},
+    {'data': {'stale': False, 'components_upserted': 2 ** 31}},
+])
+def test_invalid_receipt_preserves_success_and_schedules_retry(connected, receipt):
+    connected.last_success = timezone.now() - timedelta(days=2)
+    connected.component_count = 7
+    connected.save()
+    with patch('guardlms_openedx.inventory.collect', return_value={}), patch('guardlms_openedx.tasks.send', return_value=receipt):
+        assert not push(force=True)
+    state = Connection.current()
+    assert state.last_success == connected.last_success
+    assert state.component_count == 7
+    assert state.failures == 1
+    assert state.next_attempt > timezone.now()
+
+
 def test_reporting_schedule_backoff_and_recovery(connected):
     with patch('guardlms_openedx.inventory.collect', return_value={}), patch('guardlms_openedx.tasks.send', side_effect=DeliveryError(401)):
         assert not push(force=True)
@@ -118,7 +138,7 @@ def test_reporting_schedule_backoff_and_recovery(connected):
         assert not push(force=True)
         assert Connection.current().first_refused == refused
         assert Connection.current().next_attempt > timezone.now() + timedelta(seconds=100)
-    with patch('guardlms_openedx.inventory.collect', return_value={}), patch('guardlms_openedx.tasks.send', return_value={'data': {'components_upserted': 7}}):
+    with patch('guardlms_openedx.inventory.collect', return_value={}), patch('guardlms_openedx.tasks.send', return_value={'data': {'stale': False, 'components_upserted': 7}}):
         assert push(force=True)
     state = Connection.current()
     assert state.first_refused is None
