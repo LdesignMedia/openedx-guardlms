@@ -65,14 +65,20 @@ def push(force=False):
             credentials = decrypt(connection.credentials)
             payload = collect()
             result = send("/api/externalpush/openedx", payload, credentials["token"])
-            if result.get("data", {}).get("stale"):
+            receipt = result.get("data")
+            if not isinstance(receipt, dict):
+                raise DeliveryError()
+            if receipt.get("stale") is True:
                 raise DeliveryError(409)
+            count = receipt.get("components_upserted")
+            if receipt.get("stale") is not False or type(count) is not int or not 0 <= count <= 2147483647:
+                raise DeliveryError()
             connection.last_success = timezone.now()
             connection.next_attempt = timezone.now() + timedelta(days=1)
             connection.failures = 0
             connection.last_error = ""
             connection.first_refused = None
-            connection.component_count = result.get("data", {}).get("components_upserted", 0)
+            connection.component_count = count
             connection.save()
             return True
         except (DeliveryError, ValueError, RuntimeError, InvalidToken) as error:
