@@ -3,7 +3,7 @@
 Local acceptance run: **9 November 2026**, macOS/ARM64, isolated Docker deployment.
 The source receiver/dashboard is the coordinated
 [GuardLMS feature branch](https://github.com/LdesignMedia/guardlms/tree/feature-openedx-connector).
-This standalone connector is version **0.1.0 (alpha)**. No production deployment or package publication
+The connector tested in that run was version **0.1.0 (alpha)**. No production deployment or package publication
 is implied. Deploy receiver support before installing the connector in production.
 
 ## Exact baseline and artifacts
