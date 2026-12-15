@@ -9,7 +9,7 @@ from tutormfe.hooks import EXTERNAL_SCRIPTS
 hooks.Filters.CONFIG_DEFAULTS.add_items([
     ("GUARDLMS_API_URL", "https://api.guardlms.com"),
     ("GUARDLMS_DASHBOARD_URL", "https://dashboard.guardlms.com"),
-    ("GUARDLMS_PACKAGE", "openedx-guardlms==0.1.0"),
+    ("GUARDLMS_PACKAGE", "openedx-guardlms==0.1.1"),
     ("GUARDLMS_USE_LOCAL_WHEEL", False),
 ])
 hooks.Filters.CONFIG_UNIQUE.add_items([("GUARDLMS_ENCRYPTION_KEY", secrets.token_urlsafe(32) + "=")])

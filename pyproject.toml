@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openedx-guardlms"
-version = "0.1.0"
+version = "0.1.1"
 description = "GuardLMS inventory, security checks and optional monitoring for Open edX"
 requires-python = ">=3.11"
 dependencies = ["Django>=4.2,<6", "cryptography>=42", "requests>=2.31", "celery>=5.3"]
